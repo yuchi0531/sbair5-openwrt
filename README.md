@@ -8,8 +8,65 @@ USB メモリからの initramfs RAM 起動で、本体フラッシュには書�
 - **USB initramfs RAM 起動: 安定稼働**（AP 連続稼働 12 時間以上、heartbeat `ok` 継続）
 - **モデム（SDX55）アクセス: 動作**（MHI/QRTR で列挙、`/dev/wwan0qmi0` 等を経由した QMI / AT / EFS diag / vendor UIM が利用可能）
 - **強制リブート問題: 解消**（`patches/0995-mhi.patch` の MHI チャネル/イベントリング修正 + QRTR heartbeat）
+- **自動起動: 有効**（USB メモリを挿して電源投入 → U-Boot が自動で initramfs をロード。UART 操作は不要）
 - **未達**: 5G/4G データパス、SIM ロック解除（SIM は PERSO / CODE_REQUIRED）
 - 検証済み起動イメージ: Release `stable-boot` の `uImage-initramfs.itb`（SHA256 `8f40095f469b80e5c631b46997325e6a0da0ad7479e137138c3b8ea74ff09c9e`、現行稼働イメージと一致）
+
+## 自動起動（現在の実機設定）
+
+USB メモリを挿した状態で電源投入すると、U-Boot が 2 秒の `bootdelay` 後に
+自動で `uImage-initramfs.itb` を USB からロードして起動します（UART 不要）。
+
+実体は U-Boot 環境 `0:APPSBLENV`（SPI NOR / `mtd6`, 64KB）に保存された以下です。
+
+| 変数 | 値 | 意味 |
+|---|---|---|
+| `bootcmd` | `bootipq_usb` | USB から起動する U-Boot 内蔵コマンド |
+| `bootdelay` | `2` | 起動待ち秒数 |
+| `bootfile` | `uImage-initramfs.itb` | ロードするファイル名 |
+| `fileaddr` | `44000000` | ロード先アドレス |
+
+`bootipq_usb`（APPSBL 内蔵）は実質的に次を実行します:
+
+```
+usb start
+fatload usb 0:0 0x44000000 uImage-initramfs.itb
+bootm 0x44000000
+```
+
+### 自動起動を設定する（U-Boot プロンプトで）
+
+```
+setenv bootdelay 2
+setenv bootfile uImage-initramfs.itb
+setenv fileaddr 44000000
+setenv bootcmd bootipq_usb
+saveenv
+```
+
+### 設定前のバックアップ（推奨）
+
+OpenWrt 上で env パーティションを丸ごと控えます（読み取りのみ）:
+
+```
+dd if=/dev/mtd6 of=/mnt/p1/appsblenv.bin bs=65536 count=1
+```
+
+または U-Boot で `printenv` の内容を控えます。
+
+### 元に戻す（純正のフラッシュ起動へ）
+
+U-Boot プロンプトで `bootcmd` だけを戻します（MAC 等の他の env は保持）:
+
+```
+setenv bootcmd bootipq
+saveenv
+```
+
+`env default -a` は **MAC (`ethaddr`) 等も消える**ため使わないでください。
+
+> 注意: `saveenv` は SPI NOR の `0:APPSBLENV` を書き換えます（rootfs/ファームウェア本体は変更しません）。
+> 自動起動を有効にした場合、電源を切っても自動起動設定は残ります。純正に戻すには上記で `bootcmd` を戻してください。
 
 ## 構成（2リポジトリ）
 
@@ -32,7 +89,7 @@ GitHub Actions の workflow は `ci/build-workflow.yml` に退避しています
 
 ## インストール（RAM ブート）
 
-本体フラッシュへの書き込みは行いません。電源を切れば純正に戻ります。
+rootfs / ファームウェア本体は変更しません。ただし自動起動を有効化した場合、U-Boot 環境（`0:APPSBLENV`）が保存され、電源を切っても自動起動設定は残ります（解除方法は「自動起動」節）。
 
 ### 必要なもの
 
@@ -47,7 +104,9 @@ GitHub Actions の workflow は `ci/build-workflow.yml` に退避しています
   - 白 D−（本体 TX）→ 相手 RX
   - 緑 D+（本体 RX）← 相手 TX
 
-### 起動手順
+### 起動手順（自動起動が無効/失敗時のみ）
+
+通常は「自動起動」節のとおり、USB 挿入＋電源投入だけで起動します。以下は UART で手動起動する場合です。
 
 1. USB メモリのルートに `uImage-initramfs.itb` を置く（ファイル名は正確に）
 2. UART を接続し 115200 8N1 でターミナルを開く
