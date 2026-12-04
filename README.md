@@ -1,60 +1,58 @@
-# openwrt-ckb01
+# sbair5-openwrt — OPPO CKB01 (SoftBank Air Terminal 5) OpenWrt build
 
-SoftBank Air Terminal 5（OPPO CKB01 / IPQ8072A）向けの OpenWrt ビルド一式。
-GitHub Actions で USBブート用 initramfs イメージがビルドできます。
+SoftBank Air Terminal 5（OPPO CKB01 / IPQ8072A + Foxconn SDX55）向けの OpenWrt ビルド一式。
+USB メモリからの initramfs RAM 起動で、本体フラッシュには書き込まない。
 
-## ⚠ 現状（2026-12-04）
+## 現状（2026-12-04 / 実機検証済み）
 
-**これは試験的なプロジェクトです。** 完成品ではありません。
+- **USB initramfs RAM 起動: 安定稼働**（AP 連続稼働 12 時間以上、heartbeat `ok` 継続）
+- **モデム（SDX55）アクセス: 動作**（MHI/QRTR で列挙、`/dev/wwan0qmi0` 等を経由した QMI / AT / EFS diag / vendor UIM が利用可能）
+- **強制リブート問題: 解消**（`patches/0995-mhi.patch` の MHI チャネル/イベントリング修正 + QRTR heartbeat）
+- **未達**: 5G/4G データパス、SIM ロック解除（SIM は PERSO / CODE_REQUIRED）
+- 検証済み起動イメージ: Release `stable-boot` の `uImage-initramfs.itb`（SHA256 `8f40095f469b80e5c631b46997325e6a0da0ad7479e137138c3b8ea74ff09c9e`、現行稼働イメージと一致）
 
-- **起動はします。でも安定しません。**
-- 電源投入から **約2.5〜3分で、モデム（SDX55）側の監視に強制リブートされて純正FWに戻ります**。ハートビート用デーモンは同梱していますが、現行ビルドではモデム側のサービスが一切応答せず、`heartbeat ok` を一度も確認できていません
-- つまり今のところ「起動してちょっと触れる」段階で、実用にはなりません。原因は調査中（MHI自体は全チャネル RUNNING まで行くのに、モデム側が1バイトも消費しない状態）
-- `heartbeat ok` が出た事例は、dangofactory氏の qosmio 6.6 NSS ビルドでのみ確認されています。その環境の再現ビルドも試作中
+## 構成（2リポジトリ）
 
-## 🙏 直せそうな方、お願いします
-
-この強制リブート問題が目下の全ブロッカーです。
-
-- MHI は全チャネル RUNNING まで到達するのに、モデム（SDX55）側のサービスがどのチャネルのデータも一切受け取らない、という状態で詰まっています
-- 心当たりのある方、モデム側サービスの起動条件や SDX55 の内部仕様に詳しい方、**Issue・PR・情報提供なんでも歓迎**です
-- X55 側の rootfs ダンプなど、解析素材をお持ちの方がいたら特に助かります
+- 本リポジトリ: OpenWrt ビルド（`build.sh` / `config.seed` / `patches/` / `ckb01-heartbeat` / `tools/`）
+- LuCI アプリ: https://github.com/yuchi0531/luci-app-sbair5-modem
+- ビルドはアプリを**兄弟ディレクトリ** `../luci-app-sbair5-modem` に clone し、アプリ側 `./build.sh` で `out/sbair5-modem` を生成後、本リポジトリの `./build.sh` を実行
+- 適用パッチの一覧は [`patches/README.md`](patches/README.md)
 
 ## ビルド
 
-**GitHub Actions**: Actions タブ → `build` → Run workflow。完了後、Artifacts から `uImage-initramfs.itb` をダウンロード。
-
-**ローカル**:
 ```sh
-./build.sh
+git clone https://github.com/yuchi0531/luci-app-sbair5-modem.git
+(cd luci-app-sbair5-modem && ./build.sh)
+git clone https://github.com/yuchi0531/sbair5-openwrt.git
+cd sbair5-openwrt && ./build.sh
 ```
 
-## インストール（RAMブート）
+GitHub Actions の workflow は `ci/build-workflow.yml` に退避しています（push には `workflow` OAuth scope が必要）。
+有効化手順は [`ci/README.md`](ci/README.md)。
 
-本体フラッシュへの書き込みは一切しません。電源を切れば純正に完全に戻ります。
+## インストール（RAM ブート）
+
+本体フラッシュへの書き込みは行いません。電源を切れば純正に戻ります。
 
 ### 必要なもの
 
-- FAT32 でフォーマットした USB メモリ
-- UART コンソールへの接続手段（下記）
+- FAT32 フォーマットの USB メモリ
+- UART コンソール接続（115200 8N1 / 3.3V TTL）
 
 ### UART 接続
 
-- コンソールは **本体底面・SIMスロット横の micro-USB 形状のポート**です（Air Terminal 3 の界隈情報＋本機で実測確認済み）。ただし USB デバイスとしては認識しません（Windows ではコード43になります）。中身は UART です
-- 使うのは3本だけ。切断した micro-USB ケーブル等で取り出します
-  - 黒（GND）→ GND
-  - 白（D−）＝ 本体 TX → 相手の RX
-  - 緑（D＋）＝ 本体 RX ← 相手の TX
-  - **赤（VBUS）は絶対に接続しない**
-- 相手は 3.3V TTL の USB-UART 変換、ESP32 のシリアルブリッジ等。**115200 bps / 8N1**
-- なお純正FW起動後にこのコンソールへ出てくる `Login:` は工場出荷パスワードが必要で、OpenWrt 化には使いません（U-Boot を使うので不要）
+- 本体底面・SIM スロット横の micro-USB 形状ポート（USB デバイスとしては認識しない / 中身は UART）
+- 配線（**赤 VBUS は接続しない**）:
+  - 黒 GND → GND
+  - 白 D−（本体 TX）→ 相手 RX
+  - 緑 D+（本体 RX）← 相手 TX
 
 ### 起動手順
 
-1. USB メモリのルートに `uImage-initramfs.itb` を置く
-2. UART を接続し、ターミナルを開く（115200 8N1）
-3. 電源を投入し、直後から **`@` を連打**して U-Boot を止める（プロンプト `IPQ807x#` が出れば成功）
-4. 以下を順に入力：
+1. USB メモリのルートに `uImage-initramfs.itb` を置く（ファイル名は正確に）
+2. UART を接続し 115200 8N1 でターミナルを開く
+3. 電源投入直後から `@` を連打して U-Boot を止める（`IPQ807x#`）
+4. 以下を実行:
 
 ```
 usb start
@@ -62,29 +60,30 @@ fatload usb 0:1 0x44000000 uImage-initramfs.itb
 bootm 0x44000000
 ```
 
-5. `- generating board file -` の表示のあと Enter を押せば root シェル（パスワードなし）
+5. `- generating board file -` の後 Enter で root シェル（パスワードなし）
 
-## メモ
+## Release assets（`stable-boot`）
 
-- 約2.5〜3分で強制リブートされます（上記「現状」参照）。腰を据えた作業はまだできません
-- 5G/4G のデータ通信は動きません（モデムのデータパスが未再現）。AP / ルーター用途向けです
-- 恒久化（モデム側ディスクへのイメージ書き込み）は未検証です。現行ビルドではそのディスク自体が見えていません
-- 無線の校正データは純正のものを使っています。改造ファームの利用は自己責任で
+- `uImage-initramfs.itb` — RAM 起動イメージ（現行稼働と同一 SHA256）
+- `uImage-usbroot.itb` — USB-root イメージ
+- `rootfs.tar.gz` — rootfs tarball
+- `sysupgrade.bin` — sysupgrade イメージ
+- `mhi_pci_generic.ko` — パッチ適用 MHI ホストモジュール
+- `ckb01-qrtr` — QRTR heartbeat 補助
+
+## 追加変更（派生元に対する変更）
+
+- 派生元: https://github.com/Chibiaoiro/openwrt-ckb01 (MIT)
+- MHI リング/IRQ 修正、QRTR heartbeat、固定 LAN IP `192.168.1.20`、USB rootfs ツール、LuCI アプリ package 定義
+- モデムアクセス用ツール源码: https://github.com/yuchi0531/luci-app-sbair5-modem/tree/main/tools
 
 ## クレジット
 
-CKB01 の OpenWrt 移植は下記の方々の成果の上に成り立っています。
-
-- [musashino-build/openwrt](https://github.com/musashino-build/openwrt)（`devadd/ckb01` ブランチ）— 機種サポート本体
-- [dangofactory](https://dangofactory.net) — Wi-Fi 有効化、ハートビート対策などの解析・実装
-- [oldcat618/ckb01](https://github.com/oldcat618/ckb01) — 純正ダンプ、BDF
+- [musashino-build/openwrt](https://github.com/musashino-build/openwrt)（`devadd/ckb01`）— 機種サポート本体
+- [dangofactory](https://dangofactory.net) — Wi-Fi 有効化・ハートビート対策などの解析/実装
+- [oldcat618/ckb01](https://github.com/oldcat618/ckb01) — 純正ダンプ・BDF
+- [Chibiaoiro/openwrt-ckb01](https://github.com/Chibiaoiro/openwrt-ckb01) — 本リポジトリの派生元
 
 ## ライセンス
 
 OpenWrt 由来部分は GPL-2.0、本リポジトリのスクリプト類は MIT。
-
-## 派生元と追加変更
-
-- 派生元: https://github.com/Chibiaoiro/openwrt-ckb01 (MIT)
-- 本リポジトリでの追加変更: MHI リング/IRQ 修正、QRTR heartbeat、固定 LAN IP、USB rootfs ツール、LuCI アプリの package 定義
-- LuCI アプリ本体: https://github.com/yuchi0531/luci-app-sbair5-modem
