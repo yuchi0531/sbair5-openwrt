@@ -82,3 +82,9 @@ CKB01 の OpenWrt 移植は下記の方々の成果の上に成り立ってい�
 ## ライセンス
 
 OpenWrt 由来部分は GPL-2.0、本リポジトリのスクリプト類は MIT。
+
+## 派生元と追加変更
+
+- 派生元: https://github.com/Chibiaoiro/openwrt-ckb01 (MIT)
+- 本リポジトリでの追加変更: MHI リング/IRQ 修正、QRTR heartbeat、固定 LAN IP、USB rootfs ツール、LuCI アプリの package 定義
+- LuCI アプリ本体: https://github.com/yuchi0531/luci-app-sbair5-modem

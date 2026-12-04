@@ -1,33 +1,287 @@
-From: OpenWrt CKB01 <noreply@example.invalid>
-Subject: [PATCH] bus: mhi: pci_generic: add IP_SW0 channels to foxconn-sdx55
+From: CKB01 5G bring-up <noreply@example.invalid>
+Subject: [PATCH] bus: mhi: host: pci_generic: add CKB01 Foxconn SDX55 channels
 
-The OPPO CKB01 router talks to its SDX55 modem over a software IP
-channel (IP_SW0, MHI channels 46/47) that the stock firmware exposes as
-"rmnet_mhi_sw0". The modem's SysDaemon heartbeat (169.254.10.0/24, TCP
-19888) runs over it and the modem reboots the system when it is not
-answered. Add the channels so that mhi_net creates "mhi_swip0".
+The OPPO CKB01 (SoftBank Air Terminal 5) uses a Foxconn SDX55 modem whose
+stock firmware exposes a different MHI channel layout from the generic
+foxconn-sdx55 MBIM/DUN design:
 
-Channel numbers and ring sizes are taken from the stock firmware's
-device tree (IP_SW0: UL 46 / DL 47, 64 elements).
+  QMI      14/15
+  IPCR     20/21
+  IP_SW0   46/47
+  IP_HW0   100/101
 
+The channel IDs, directions and element counts were read from the stock
+device tree (artifacts/hk09-vendor.dts, qcom,mhi@0/mhi_channels).
+IP_SW0 backs rmnet_mhi_sw0 (169.254.10.1/24), which carries the X55
+SysDaemon heartbeat.  IP_HW0 backs the rmnet data interface.
+
+Add dedicated mhi_foxconn_ckb01_channels[]/events[] tables and a
+dedicated mhi_controller_config so the shared foxconn-sdx55 tables (also
+used by sdx61 and sdx72) are left untouched.
+
+QMI is named "QMI" rather than the vendor's "QMI0" because mainline
+mhi_wwan_ctrl matches channel names exactly and only registers "QMI".
+QMI1 (16/17) and IP_CTRL (18/19) have no mainline consumer, so they are
+omitted.  Channel 101 is initialized explicitly with
+doorbell_mode_switch = false as measured.  Event ring 3 uses 2048
+elements (vendor DTS event 7), and rings 4/5 back IP_SW0.  Event ring
+numbers are indices into this controller's event_cfg[] array, not the
+absolute ring numbers in the vendor device tree.  timeout_ms is 60000,
+matching the vendor's mhi,timeout = <0xea60>.
+
+Selection: the modem reports the generic 17cb:0306 ID and the stock boot
+log does not report a distinct subsystem ID, so it cannot be
+distinguished from other Foxconn SDX55 designs by PCI ID alone.  Match
+the "oppo,ckb01" board compatible in probe instead.  If the real
+subsystem ID becomes known, replace that check with a PCI_DEVICE_SUB()
+entry pointing at mhi_foxconn_ckb01_info.
+
+The context below is from current mainline
+drivers/bus/mhi/host/pci_generic.c (fetched from
+https://raw.githubusercontent.com/torvalds/linux/master/drivers/bus/mhi/host/pci_generic.c,
+sha256 29591349d04134d787a66d0154bcc865888f86197dc820f1b2f5741340cc6e4e).
+If the target tree has diverged, adjust the context before applying.
+
+---
 --- a/drivers/bus/mhi/host/pci_generic.c
 +++ b/drivers/bus/mhi/host/pci_generic.c
-@@ -393,13 +393,17 @@
- 	MHI_CHANNEL_CONFIG_DL(33, "DUN", 32, 0),
- 	MHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0_MBIM", 128, 2),
+@@ -12,6 +12,7 @@
+ #include <linux/device.h>
+ #include <linux/mhi.h>
+ #include <linux/module.h>
++#include <linux/of.h>
+ #include <linux/pci.h>
+ #include <linux/pm_runtime.h>
+ #include <linux/timer.h>
+@@ -517,6 +518,43 @@
  	MHI_CHANNEL_CONFIG_HW_DL(101, "IP_HW0_MBIM", 128, 3),
-+	MHI_CHANNEL_CONFIG_UL(46, "IP_SW0", 64, 4),
-+	MHI_CHANNEL_CONFIG_DL(47, "IP_SW0", 64, 5),
  };
  
- static struct mhi_event_config mhi_foxconn_sdx55_events[] = {
- 	MHI_EVENT_CONFIG_CTRL(0, 128),
- 	MHI_EVENT_CONFIG_DATA(1, 128),
- 	MHI_EVENT_CONFIG_HW_DATA(2, 1024, 100),
--	MHI_EVENT_CONFIG_HW_DATA(3, 1024, 101)
-+	MHI_EVENT_CONFIG_HW_DATA(3, 1024, 101),
-+	MHI_EVENT_CONFIG_SW_DATA(4, 1024),
-+	MHI_EVENT_CONFIG_SW_DATA(5, 1024)
++/*
++ * CKB01 (SoftBank Air Terminal 5) uses a different channel layout from the
++ * generic Foxconn SDX55 reference design.  QMI1 (16/17) and IP_CTRL (18/19)
++ * are present in the vendor device tree but have no mainline consumer
++ * (mhi_wwan_ctrl binds only the exact name "QMI"), so they are omitted here.
++ */
++static const struct mhi_channel_config mhi_foxconn_ckb01_channels[] = {
++	MHI_CHANNEL_CONFIG_UL(0, "LOOPBACK", 32, 0),
++	MHI_CHANNEL_CONFIG_DL(1, "LOOPBACK", 32, 0),
++	MHI_CHANNEL_CONFIG_UL_SBL(2, "SAHARA", 32, 0),
++	MHI_CHANNEL_CONFIG_DL_SBL(3, "SAHARA", 32, 0),
++	MHI_CHANNEL_CONFIG_UL(4, "DIAG", 32, 1),
++	MHI_CHANNEL_CONFIG_DL(5, "DIAG", 32, 1),
++	MHI_CHANNEL_CONFIG_UL(14, "QMI", 64, 1),
++	MHI_CHANNEL_CONFIG_DL(15, "QMI", 64, 1),
++	MHI_CHANNEL_CONFIG_UL(20, "IPCR", 64, 1),
++	MHI_CHANNEL_CONFIG_DL(21, "IPCR", 64, 1),
++	MHI_CHANNEL_CONFIG_UL_FP(34, "FIREHOSE", 32, 0),
++	MHI_CHANNEL_CONFIG_DL_FP(35, "FIREHOSE", 32, 0),
++	MHI_CHANNEL_CONFIG_UL(46, "IP_SW0", 64, 2),
++	MHI_CHANNEL_CONFIG_DL(47, "IP_SW0", 64, 3),
++	MHI_CHANNEL_CONFIG_HW_UL(100, "IP_HW0", 512, 4),
++	{
++		.num = 101,
++		.name = "IP_HW0",
++		.num_elements = 1024,
++		.event_ring = 5,
++		.dir = DMA_FROM_DEVICE,
++		.ee_mask = BIT(MHI_EE_AMSS),
++		.pollcfg = 0,
++		.doorbell = MHI_DB_BRST_ENABLE,
++		.lpm_notify = false,
++		.offload_channel = false,
++		.doorbell_mode_switch = false,
++	},
++};
++
+ static const struct mhi_channel_config mhi_foxconn_sdx61_channels[] = {
+ 	MHI_CHANNEL_CONFIG_UL(0, "LOOPBACK", 32, 0),
+ 	MHI_CHANNEL_CONFIG_DL(1, "LOOPBACK", 32, 0),
+@@ -543,6 +581,70 @@
+ 	MHI_EVENT_CONFIG_HW_DATA(3, 1024, 101)
  };
  
++/*
++ * 6 event rings (NER=6, NHWER=2): SW rings 0..3 first (2/3 dedicated to IP_SW0
++ * with intmod=5ms matching vendor DTS), HW rings 4..5 last (IP_HW0 100/101).
++ * CKB01 uses single shared MSI (vector 0) via mhi_pci_get_irqs().
++ */
++static struct mhi_event_config mhi_foxconn_ckb01_events[] = {
++	{
++		.num_elements = 128,
++		.irq_moderation_ms = 0,
++		.irq = 0,
++		.priority = 1,
++		.mode = MHI_DB_BRST_DISABLE,
++		.data_type = MHI_ER_CTRL,
++		.hardware_event = false,
++	},
++	{
++		.num_elements = 256,
++		.irq_moderation_ms = 5,
++		.irq = 0,
++		.priority = 1,
++		.mode = MHI_DB_BRST_DISABLE,
++		.data_type = MHI_ER_DATA,
++		.hardware_event = false,
++	},
++	{
++		.num_elements = 1024,
++		.irq_moderation_ms = 5,
++		.irq = 0,
++		.priority = 1,
++		.mode = MHI_DB_BRST_DISABLE,
++		.data_type = MHI_ER_DATA,
++		.hardware_event = false,
++	},
++	{
++		.num_elements = 1024,
++		.irq_moderation_ms = 5,
++		.irq = 0,
++		.priority = 1,
++		.mode = MHI_DB_BRST_DISABLE,
++		.data_type = MHI_ER_DATA,
++		.hardware_event = false,
++	},
++	{
++		.num_elements = 1024,
++		.irq_moderation_ms = 1,
++		.irq = 0,
++		.priority = 1,
++		.mode = MHI_DB_BRST_DISABLE,
++		.data_type = MHI_ER_DATA,
++		.hardware_event = true,
++		.channel = 100,
++	},
++	{
++		.num_elements = 2048,
++		.irq_moderation_ms = 1,
++		.irq = 0,
++		.priority = 1,
++		.mode = MHI_DB_BRST_DISABLE,
++		.data_type = MHI_ER_DATA,
++		.hardware_event = true,
++		.channel = 101,
++	}
++};
++
  static const struct mhi_controller_config modem_foxconn_sdx55_config = {
+ 	.max_channels = 128,
+ 	.timeout_ms = 20000,
+@@ -552,6 +654,15 @@
+ 	.event_cfg = mhi_foxconn_sdx55_events,
+ };
+ 
++static const struct mhi_controller_config modem_foxconn_ckb01_config = {
++	.max_channels = 128,
++	.timeout_ms = 60000,
++	.num_channels = ARRAY_SIZE(mhi_foxconn_ckb01_channels),
++	.ch_cfg = mhi_foxconn_ckb01_channels,
++	.num_events = ARRAY_SIZE(mhi_foxconn_ckb01_events),
++	.event_cfg = mhi_foxconn_ckb01_events,
++};
++
+ static const struct mhi_controller_config modem_foxconn_sdx61_config = {
+ 	.max_channels = 128,
+ 	.timeout_ms = 20000,
+@@ -582,6 +693,18 @@
+ 	.sideband_wake = false,
+ };
+ 
++static const struct mhi_pci_dev_info mhi_foxconn_ckb01_info = {
++	.name = "foxconn-ckb01",
++	.edl = "qcom/sdx55m/foxconn/prog_firehose_sdx55.mbn",
++	.edl_trigger = true,
++	.config = &modem_foxconn_ckb01_config,
++	.bar_num = MHI_PCI_DEFAULT_BAR_NUM,
++	.dma_data_width = 32,
++	.mru_default = 32768,
++	.sideband_wake = false,
++	.no_m3 = true,
++};
++
+ static const struct mhi_pci_dev_info mhi_foxconn_t99w175_info = {
+ 	.name = "foxconn-t99w175",
+ 	.edl = "qcom/sdx55m/foxconn/prog_firehose_sdx55.mbn",
+@@ -1140,8 +1263,12 @@
+ 	 */
+ 	mhi_cntrl->nr_irqs = 1 + mhi_cntrl_config->num_events;
+ 
+-	nr_vectors = pci_alloc_irq_vectors(pdev, 1, roundup_pow_of_two(mhi_cntrl->nr_irqs),
+-					   PCI_IRQ_MSIX | PCI_IRQ_MSI);
++	if (of_machine_is_compatible("oppo,ckb01"))
++		nr_vectors = pci_alloc_irq_vectors(pdev, 1, 1, PCI_IRQ_MSI);
++	else
++		nr_vectors = pci_alloc_irq_vectors(pdev, 1,
++						   roundup_pow_of_two(mhi_cntrl->nr_irqs),
++						   PCI_IRQ_MSIX | PCI_IRQ_MSI);
+ 	if (nr_vectors < 0) {
+ 		dev_err(&pdev->dev, "Error allocating MSI vectors %d\n",
+ 			nr_vectors);
+@@ -1260,6 +1387,12 @@
+ 		return;
+ 	}
+ 
++	if (of_machine_is_compatible("oppo,ckb01")) {
++		mhi_kick_events(mhi_cntrl);
++		mod_timer(&mhi_pdev->health_check_timer, jiffies + msecs_to_jiffies(20));
++		return;
++	}
++
+ 	/* reschedule in two seconds */
+ 	mod_timer(&mhi_pdev->health_check_timer, jiffies + HEALTH_CHECK_PERIOD);
+ }
+@@ -1389,6 +1521,19 @@
+ 	unsigned int dma_data_width;
+ 	int err;
+ 
++	/*
++	 * CKB01 uses the generic Qualcomm SDX55 PCI ID (17cb:0306) and the
++	 * stock boot log does not report a distinct subsystem ID, so the
++	 * existing foxconn-sdx55 entry cannot be reused without changing
++	 * other Foxconn SDX55 designs.  Select the CKB01 tables by board
++	 * compatible instead.  If a unique subdevice ID is ever identified,
++	 * add a PCI_DEVICE_SUB() entry for mhi_foxconn_ckb01_info and drop
++	 * this check.
++	 */
++	if (pdev->vendor == PCI_VENDOR_ID_QCOM && pdev->device == 0x0306 &&
++	    of_machine_is_compatible("oppo,ckb01"))
++		info = &mhi_foxconn_ckb01_info;
++
+ 	dev_info(&pdev->dev, "MHI PCI device found: %s\n", info->name);
+ 
+ 	/* mhi_pdev.mhi_cntrl must be zero-initialized */
+--- a/drivers/bus/mhi/host/main.c
++++ b/drivers/bus/mhi/host/main.c
+@@ -481,6 +481,22 @@
+ 	return IRQ_HANDLED;
+ }
+ 
++void mhi_kick_events(struct mhi_controller *mhi_cntrl)
++{
++	int i;
++
++	if (!mhi_cntrl->mhi_ctxt)
++		return;
++	for (i = 0; i < mhi_cntrl->total_ev_rings; i++) {
++		struct mhi_event *mhi_event = &mhi_cntrl->mhi_event[i];
++
++		if (mhi_event->offload_ev || mhi_event->cl_manage)
++			continue;
++		mhi_irq_handler(0, mhi_event);
++	}
++}
++EXPORT_SYMBOL_GPL(mhi_kick_events);
++
+ irqreturn_t mhi_intvec_threaded_handler(int irq_number, void *priv)
+ {
+ 	struct mhi_controller *mhi_cntrl = priv;
+--- a/include/linux/mhi.h
++++ b/include/linux/mhi.h
+@@ -807,4 +807,6 @@
+  */
+ int mhi_get_channel_doorbell_offset(struct mhi_controller *mhi_cntrl, u32 *chdb_offset);
+ 
++void mhi_kick_events(struct mhi_controller *mhi_cntrl);
++
+ #endif /* _MHI_H_ */

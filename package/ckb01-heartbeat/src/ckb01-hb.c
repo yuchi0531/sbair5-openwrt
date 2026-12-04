@@ -29,6 +29,7 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/socket.h>
+#include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -127,6 +128,11 @@ static int set_iface_addr(const char *ifname, const char *ip)
 
 	memset(&ifr, 0, sizeof(ifr));
 	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
+	ifr.ifr_mtu = 1500;
+	ioctl(fd, SIOCSIFMTU, &ifr);
+
+	memset(&ifr, 0, sizeof(ifr));
+	strncpy(ifr.ifr_name, ifname, IFNAMSIZ - 1);
 	if (ioctl(fd, SIOCGIFFLAGS, &ifr) < 0)
 		goto out;
 	ifr.ifr_flags |= IFF_UP;
@@ -139,15 +145,20 @@ out:
 	return ret;
 }
 
-static int ensure_ip(void)
+static int ensure_ip(int *reconfigured)
 {
 	char cur[INET_ADDRSTRLEN];
+
+	if (reconfigured)
+		*reconfigured = 0;
 
 	if (iface_addr(IFACE, cur, sizeof(cur)) == 0 && !strcmp(cur, LOCAL_IP))
 		return 1;
 
 	if (set_iface_addr(IFACE, LOCAL_IP) == 0) {
 		logmsg("configured %s/24 on %s", LOCAL_IP, IFACE);
+		if (reconfigured)
+			*reconfigured = 1;
 		return 1;
 	}
 
@@ -223,9 +234,19 @@ static void send_heartbeat(void)
 	len += n;
 	req[len++] = '\0';
 
+	struct timeval tv = { .tv_sec = 3, .tv_usec = 0 };
+	int flags, err = 0;
+	socklen_t errlen = sizeof(err);
+
 	fd = socket(AF_INET, SOCK_STREAM, 0);
 	if (fd < 0)
 		return;
+
+	setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+	setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+	flags = fcntl(fd, F_GETFL, 0);
+	if (flags >= 0)
+		fcntl(fd, F_SETFL, flags | O_NONBLOCK);
 
 	memset(&addr, 0, sizeof(addr));
 	addr.sin_family = AF_INET;
@@ -233,11 +254,25 @@ static void send_heartbeat(void)
 	inet_pton(AF_INET, PEER_IP, &addr.sin_addr);
 
 	if (connect(fd, (struct sockaddr *)&addr, sizeof(addr)) < 0) {
-		if (verbose)
-			logmsg("send failed: connect: %s", strerror(errno));
-		close(fd);
-		return;
+		if (errno != EINPROGRESS) {
+			if (verbose)
+				logmsg("send failed: connect: %s", strerror(errno));
+			close(fd);
+			return;
+		}
+		if (wait_fd(fd, POLLOUT, 3000) < 0 ||
+		    getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &errlen) < 0 ||
+		    err != 0) {
+			if (verbose)
+				logmsg("send failed: connect: %s",
+				       err ? strerror(err) : "timed out");
+			close(fd);
+			return;
+		}
 	}
+
+	if (flags >= 0)
+		fcntl(fd, F_SETFL, flags);
 
 	if (send(fd, req, len, MSG_NOSIGNAL) < 0) {
 		logmsg("send failed: write: %s", strerror(errno));
@@ -305,7 +340,13 @@ int main(int argc, char **argv)
 		struct pollfd pfd;
 		int timeout = 1000;
 
-		if (ensure_ip()) {
+		int reconfigured = 0;
+
+		if (ensure_ip(&reconfigured)) {
+			if (reconfigured && lfd >= 0) {
+				close(lfd);
+				lfd = -1;
+			}
 			if (lfd < 0) {
 				lfd = open_listen();
 				if (lfd >= 0)
@@ -313,6 +354,10 @@ int main(int argc, char **argv)
 			}
 			ip_ready = 1;
 		} else {
+			if (lfd >= 0) {
+				close(lfd);
+				lfd = -1;
+			}
 			ip_ready = 0;
 		}
 

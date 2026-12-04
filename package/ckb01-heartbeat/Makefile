@@ -1,7 +1,7 @@
 include $(TOPDIR)/rules.mk
 
 PKG_NAME:=ckb01-heartbeat
-PKG_RELEASE:=2
+PKG_RELEASE:=5
 
 include $(INCLUDE_DIR)/package.mk
 
@@ -25,12 +25,17 @@ endef
 define Build/Compile
 	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
 		-o $(PKG_BUILD_DIR)/ckb01-hb $(PKG_BUILD_DIR)/ckb01-hb.c
+	$(TARGET_CC) $(TARGET_CFLAGS) $(TARGET_LDFLAGS) \
+		-o $(PKG_BUILD_DIR)/ckb01-qrtr $(PKG_BUILD_DIR)/ckb01-qrtr.c
 endef
 
 define Package/ckb01-heartbeat/install
-	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d
+	$(INSTALL_DIR) $(1)/usr/sbin $(1)/etc/init.d $(1)/etc/uci-defaults $(1)/usr/share/nftables.d/chain-pre/input
 	$(INSTALL_BIN) $(PKG_BUILD_DIR)/ckb01-hb $(1)/usr/sbin/ckb01-hb
+	$(INSTALL_BIN) $(PKG_BUILD_DIR)/ckb01-qrtr $(1)/usr/sbin/ckb01-qrtr
 	$(INSTALL_BIN) ./files/ckb01-hb.init $(1)/etc/init.d/ckb01-hb
+	$(INSTALL_BIN) ./files/99-ckb01-lan-ip $(1)/etc/uci-defaults/99-ckb01-lan-ip
+	$(INSTALL_DATA) ./files/99-ckb01-hb.nft $(1)/usr/share/nftables.d/chain-pre/input/99-ckb01-hb.nft
 endef
 
 $(eval $(call BuildPackage,ckb01-heartbeat))
