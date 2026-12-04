@@ -8,14 +8,13 @@ USB メモリからの initramfs RAM 起動で、本体フラッシュには書�
 - **USB initramfs RAM 起動: 安定稼働**（AP 連続稼働 12 時間以上、heartbeat `ok` 継続）
 - **モデム（SDX55）アクセス: 動作**（MHI/QRTR で列挙、`/dev/wwan0qmi0` 等を経由した QMI / AT / EFS diag / vendor UIM が利用可能）
 - **強制リブート問題: 解消**（`patches/0995-mhi.patch` の MHI チャネル/イベントリング修正 + QRTR heartbeat）
-- **自動起動: 有効**（USB メモリを挿して電源投入 → U-Boot が自動で initramfs をロード。UART 操作は不要）
+- **自動起動: 有効**（U-Boot env の `bootcmd` を `bootipq_usb` に設定済みのため、USB メモリを挿して電源投入すると自動で initramfs をロード。UART 操作は不要。`bootcmd` が純正の `bootipq` のままだと、USB を挿しても純正ファームウェアが起動する）
 - **未達**: 5G/4G データパス、SIM ロック解除（SIM は PERSO / CODE_REQUIRED）
 - 検証済み起動イメージ: Release `stable-boot` の `uImage-initramfs.itb`（SHA256 `8f40095f469b80e5c631b46997325e6a0da0ad7479e137138c3b8ea74ff09c9e`、現行稼働イメージと一致）
 
 ## 自動起動（現在の実機設定）
 
-USB メモリを挿した状態で電源投入すると、U-Boot が 2 秒の `bootdelay` 後に
-自動で `uImage-initramfs.itb` を USB からロードして起動します（UART 不要）。
+USB メモリを挿しただけでは自動起動しません。U-Boot 環境の `bootcmd` が `bootipq_usb` に設定されている場合に限り、電源投入から 2 秒の `bootdelay` 後に、U-Boot が `uImage-initramfs.itb` を USB からロードして起動します（UART 不要）。`bootcmd` が純正の `bootipq` のままだと、USB を挿していても純正ファームウェアが起動します。
 
 実体は U-Boot 環境 `0:APPSBLENV`（SPI NOR / `mtd6`, 64KB）に保存された以下です。
 
@@ -121,7 +120,7 @@ rootfs / ファームウェア本体は変更しません。ただし自動起�
 
 ### 起動手順（自動起動が無効/失敗時のみ）
 
-通常は「自動起動」節のとおり、USB 挿入＋電源投入だけで起動します。以下は UART で手動起動する場合です。
+「自動起動」節のとおり `bootcmd=bootipq_usb` を設定済みなら、USB 挿入＋電源投入だけで起動します。以下は UART で手動起動する場合です。
 
 1. USB メモリのルートに `uImage-initramfs.itb` を置く（ファイル名は正確に）
 2. UART を接続し 115200 8N1 でターミナルを開く
