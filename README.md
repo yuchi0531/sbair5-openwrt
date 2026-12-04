@@ -8,7 +8,8 @@ IPQ8072A + Foxconn SDX55。USB メモリからの initramfs RAM 起動で、本�
 - モデム（SDX55）アクセス: 動作（MHI/QRTR、`/dev/wwan0qmi0` 経由で QMI / AT / EFS diag / vendor UIM）
 - 強制リブート問題: 解消（`patches/0995-mhi.patch` + QRTR heartbeat）
 - 自動起動: `bootcmd=bootipq_usb` を設定した場合のみ有効（USB を挿しただけでは起動しない）
-- 未達: 5G/4G データパス、SIM ロック解除（PERSO / CODE_REQUIRED）
+- **未達**: SIM ロック解除（SIM は PERSO / CODE_REQUIRED）。このため現状の SIM では 5G/4G データ通信は確立しない（rmnet データ用インターフェースは未生成。`mhi_swip0` は heartbeat 専用）
+- データパス（MHI IP_HW0 / rmnet）の構成自体は実装済み。SIM ロック解除後に通信の検証が必要
 - 検証済みイメージ: Release `stable-boot` の `uImage-initramfs.itb`（SHA256 `8f40095f469b80e5c631b46997325e6a0da0ad7479e137138c3b8ea74ff09c9e`）
 
 ## 準備（共通）
