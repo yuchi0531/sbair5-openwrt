@@ -68,6 +68,22 @@ saveenv
 > 注意: `saveenv` は SPI NOR の `0:APPSBLENV` を書き換えます（rootfs/ファームウェア本体は変更しません）。
 > 自動起動を有効にした場合、電源を切っても自動起動設定は残ります。純正に戻すには上記で `bootcmd` を戻してください。
 
+### USB を抜いた場合（純正には自動で戻らない）
+
+`bootcmd=bootipq_usb` の間、U-Boot は USB からのロードだけを試みます。
+
+- `bootipq_usb` は失敗時に USB の電源を切り、`reset` を実行します（フラッシュ起動 `bootipq` へのフォールバックはありません）。
+- そのため USB を抜いて電源を入れ直しても純正ファームウェアは起動せず、しばらく再試行したあとリセットを繰り返します。
+- フラッシュ本体（rootfs / ファームウェア）は未変更のため、純正は残っています。U-Boot プロンプトで以下を実行すると起動できます。
+- USB を挿したままでも、`bootcmd=bootipq` なら純正が起動します。
+- `env default -a` は `ethaddr`（MAC）も消えるため使わないでください。
+
+```
+run bootipq
+setenv bootcmd bootipq
+saveenv
+```
+
 ## 構成（2リポジトリ）
 
 - 本リポジトリ: OpenWrt ビルド（`build.sh` / `config.seed` / `patches/` / `ckb01-heartbeat` / `tools/`）
