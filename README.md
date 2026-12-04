@@ -54,6 +54,21 @@ dd if=/dev/mtd6 of=/mnt/p1/appsblenv.bin bs=65536 count=1
 
 または U-Boot で `printenv` の内容を控えます。
 
+### USB を抜いた場合（純正には自動で戻らない）
+
+`bootcmd=bootipq_usb` の間、U-Boot は USB からのロードだけを試みます。
+
+- `bootipq_usb` は失敗時に USB の電源を切り、`reset` を実行します（フラッシュ起動 `bootipq` へのフォールバックはありません）。
+- そのため USB を抜いて電源を入れ直しても純正ファームウェアは起動せず、しばらく再試行したあとリセットを繰り返します。
+- フラッシュ本体（rootfs / ファームウェア）は未変更のため、純正は残っています。U-Boot プロンプトで以下を実行すると起動できます。
+- USB を挿したままでも、`bootcmd=bootipq` なら純正が起動します。
+
+```
+run bootipq
+setenv bootcmd bootipq
+saveenv
+```
+
 ### 元に戻す（純正のフラッシュ起動へ）
 
 U-Boot プロンプトで `bootcmd` だけを戻します（MAC 等の他の env は保持）:
@@ -67,22 +82,6 @@ saveenv
 
 > 注意: `saveenv` は SPI NOR の `0:APPSBLENV` を書き換えます（rootfs/ファームウェア本体は変更しません）。
 > 自動起動を有効にした場合、電源を切っても自動起動設定は残ります。純正に戻すには上記で `bootcmd` を戻してください。
-
-### USB を抜いた場合（純正には自動で戻らない）
-
-`bootcmd=bootipq_usb` の間、U-Boot は USB からのロードだけを試みます。
-
-- `bootipq_usb` は失敗時に USB の電源を切り、`reset` を実行します（フラッシュ起動 `bootipq` へのフォールバックはありません）。
-- そのため USB を抜いて電源を入れ直しても純正ファームウェアは起動せず、しばらく再試行したあとリセットを繰り返します。
-- フラッシュ本体（rootfs / ファームウェア）は未変更のため、純正は残っています。U-Boot プロンプトで以下を実行すると起動できます。
-- USB を挿したままでも、`bootcmd=bootipq` なら純正が起動します。
-- `env default -a` は `ethaddr`（MAC）も消えるため使わないでください。
-
-```
-run bootipq
-setenv bootcmd bootipq
-saveenv
-```
 
 ## 構成（2リポジトリ）
 
@@ -126,8 +125,8 @@ rootfs / ファームウェア本体は変更しません。ただし自動起�
 
 1. USB メモリのルートに `uImage-initramfs.itb` を置く（ファイル名は正確に）
 2. UART を接続し 115200 8N1 でターミナルを開く
-3. 電源投入直後から `@` を連打して U-Boot を止める（`IPQ807x#`）
-4. 以下を実行:
+3. 電源投入直後から `@` を連打して U-Boot を止める（`IPQ807x#` が表示されたら停止）
+4. U-Boot プロンプトで、USB からイメージをロードする:
 
 ```
 usb start
@@ -135,7 +134,7 @@ fatload usb 0:1 0x44000000 uImage-initramfs.itb
 bootm 0x44000000
 ```
 
-5. `- generating board file -` の後 Enter で root シェル（パスワードなし）
+5. `- generating board file -` の後 Enter で root シェル（パスワードなし）に進む。
 
 ## Release assets（`stable-boot`）
 
